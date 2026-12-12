@@ -1058,6 +1058,7 @@ joinForm.addEventListener("submit", async (event) => {
   lobby.classList.add("hidden");
   callScreen.classList.remove("hidden");
   document.body.classList.add("in-call");
+  requestAnimationFrame(restorePip);
   showWaiting("正在打开摄像头", "请允许浏览器使用摄像头和麦克风");
   const mediaPromise = startMedia();
   try {
@@ -1111,8 +1112,109 @@ secretInput.addEventListener("input", () => {
 
 callScreen.addEventListener("click", (event) => {
   if (!waiting.classList.contains("hidden")) return;
-  if (event.target.closest("button, a, select, label, input, textarea")) return;
+  if (event.target.closest("button, a, select, label, input, textarea, #local-wrap")) return;
   callScreen.classList.toggle("clean");
+});
+
+function clampPip(left, top) {
+  const bounds = callScreen.getBoundingClientRect();
+  const box = localWrap.getBoundingClientRect();
+  const margin = 8;
+  const maxLeft = Math.max(margin, bounds.width - box.width - margin);
+  const maxTop = Math.max(margin, bounds.height - box.height - margin);
+  return {
+    left: Math.min(Math.max(margin, left), maxLeft),
+    top: Math.min(Math.max(margin, top), maxTop),
+  };
+}
+
+function placePip(left, top) {
+  const next = clampPip(left, top);
+  localWrap.style.left = `${next.left}px`;
+  localWrap.style.top = `${next.top}px`;
+  localWrap.style.right = "auto";
+  localWrap.style.bottom = "auto";
+}
+
+function restorePip() {
+  if (callScreen.classList.contains("hidden")) return;
+  let saved = null;
+  try {
+    saved = JSON.parse(localStorage.getItem("vc-pip") || "null");
+  } catch (err) {
+    saved = null;
+  }
+  if (!saved || typeof saved.x !== "number" || typeof saved.y !== "number") return;
+  const bounds = callScreen.getBoundingClientRect();
+  if (!bounds.width || !bounds.height) return;
+  placePip(saved.x * bounds.width, saved.y * bounds.height);
+}
+
+function rememberPip() {
+  const bounds = callScreen.getBoundingClientRect();
+  const box = localWrap.getBoundingClientRect();
+  if (!bounds.width || !bounds.height) return;
+  localStorage.setItem(
+    "vc-pip",
+    JSON.stringify({
+      x: (box.left - bounds.left) / bounds.width,
+      y: (box.top - bounds.top) / bounds.height,
+    })
+  );
+}
+
+let pipDrag = null;
+
+localWrap.addEventListener("pointerdown", (event) => {
+  if (event.button !== 0 && event.pointerType === "mouse") return;
+  if (event.target.closest("button")) return;
+  const box = localWrap.getBoundingClientRect();
+  pipDrag = {
+    id: event.pointerId,
+    dx: event.clientX - box.left,
+    dy: event.clientY - box.top,
+    moved: false,
+    startX: event.clientX,
+    startY: event.clientY,
+  };
+  try {
+    localWrap.setPointerCapture(event.pointerId);
+  } catch (err) {
+    /* 个别浏览器在捕获前就松开时会拒绝 */
+  }
+});
+
+localWrap.addEventListener("pointermove", (event) => {
+  if (!pipDrag || event.pointerId !== pipDrag.id) return;
+  if (Math.hypot(event.clientX - pipDrag.startX, event.clientY - pipDrag.startY) > 4) {
+    pipDrag.moved = true;
+    localWrap.classList.add("dragging");
+  }
+  if (!pipDrag.moved) return;
+  const bounds = callScreen.getBoundingClientRect();
+  placePip(event.clientX - bounds.left - pipDrag.dx, event.clientY - bounds.top - pipDrag.dy);
+});
+
+function finishPipDrag(event) {
+  if (!pipDrag || event.pointerId !== pipDrag.id) return;
+  const moved = pipDrag.moved;
+  pipDrag = null;
+  localWrap.classList.remove("dragging");
+  if (!moved) return;
+  rememberPip();
+  event.preventDefault();
+  event.stopPropagation();
+}
+
+localWrap.addEventListener("pointerup", finishPipDrag);
+localWrap.addEventListener("pointercancel", finishPipDrag);
+localWrap.addEventListener("click", (event) => {
+  if (event.target.closest("button")) return;
+  event.stopPropagation();
+});
+
+window.addEventListener("resize", () => {
+  if (localWrap.style.left) restorePip();
 });
 
 copyBtn.addEventListener("click", () => void copyLink());

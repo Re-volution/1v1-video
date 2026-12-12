@@ -417,7 +417,7 @@ body.in-call { overflow: hidden; background: #000; }
   position: absolute;
   right: 14px;
   bottom: calc(112px + env(safe-area-inset-bottom));
-  z-index: 4;
+  z-index: 6;
   width: 108px;
   aspect-ratio: 3 / 4;
   border-radius: 18px;
@@ -425,7 +425,12 @@ body.in-call { overflow: hidden; background: #000; }
   background: #1a1c22;
   border: 1px solid rgba(255, 255, 255, 0.16);
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.4);
+  touch-action: none;
+  cursor: grab;
+  user-select: none;
 }
+
+#local-wrap.dragging { cursor: grabbing; }
 
 #local {
   width: 100%;
