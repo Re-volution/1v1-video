@@ -215,36 +215,83 @@ class CallSession extends ChangeNotifier {
 
   Future<void> useCamera(String deviceId) async {
     if (deviceId.isEmpty || deviceId == cameraId || _localStream == null) return;
+    final previousId = cameraId;
+    if (await _switchCamera(deviceId)) return;
+    await _stopLocalVideoTracks();
+    if (await _switchCamera(deviceId)) return;
+    if (previousId.isNotEmpty) {
+      await _switchCamera(previousId);
+    }
+    _toast('无法切换到这个摄像头');
+  }
+
+  Future<bool> _switchCamera(String deviceId) async {
+    MediaStreamTrack? next;
     try {
-      final opened = await navigator.mediaDevices.getUserMedia({
-        'audio': false,
-        'video': _videoConstraints(deviceId),
-      });
-      final next = opened.getVideoTracks().first;
-      next.enabled = camOn;
-      final current = _localStream!.getVideoTracks();
-      for (final track in current) {
-        await _localStream!.removeTrack(track);
+      next = await _openVideoTrack(deviceId);
+      await _swapLocalVideo(next, deviceId);
+      return true;
+    } catch (_) {
+      if (next != null) {
+        try {
+          await next.stop();
+        } catch (_) {}
+      }
+      return false;
+    }
+  }
+
+  Future<MediaStreamTrack> _openVideoTrack(String deviceId) async {
+    final opened = await navigator.mediaDevices.getUserMedia({
+      'audio': false,
+      'video': _videoConstraints(deviceId),
+    });
+    final tracks = opened.getVideoTracks();
+    if (tracks.isEmpty) {
+      for (final track in opened.getTracks()) {
         await track.stop();
       }
-      await _localStream!.addTrack(next);
-      final sender = await _sender('video');
-      if (sender != null) {
-        await sender.replaceTrack(next);
-      } else if (_pc != null) {
-        await _pc!.addTrack(next, _localStream!);
-        await _attachSendCryptors();
-      }
-      for (final track in opened.getTracks()) {
-        if (track.id != next.id) await track.stop();
-      }
-      cameraId = deviceId;
-      mirrorLocal = _looksFront(_labelOf(cameras, deviceId));
-      localRenderer.srcObject = _localStream;
-      await _applyUploadLimit();
-      notifyListeners();
-    } catch (_) {
-      _toast('无法切换到这个摄像头');
+      throw StateError('no-video');
+    }
+    final next = tracks.first;
+    for (final track in opened.getTracks()) {
+      if (track.id != next.id) await track.stop();
+    }
+    final actual = next.getSettings()['deviceId']?.toString() ?? '';
+    if (actual.isNotEmpty && actual != deviceId) {
+      await next.stop();
+      throw StateError('wrong-camera');
+    }
+    next.enabled = camOn;
+    return next;
+  }
+
+  Future<void> _swapLocalVideo(MediaStreamTrack next, String deviceId) async {
+    final stream = _localStream;
+    if (stream == null) throw StateError('no-stream');
+    await _stopLocalVideoTracks();
+    await stream.addTrack(next);
+    final sender = await _sender('video');
+    if (sender != null) {
+      await sender.replaceTrack(next);
+    } else if (_pc != null) {
+      await _pc!.addTrack(next, stream);
+      await _attachSendCryptors();
+    }
+    final actual = next.getSettings()['deviceId']?.toString() ?? '';
+    cameraId = actual.isNotEmpty ? actual : deviceId;
+    mirrorLocal = _looksFront(_labelOf(cameras, cameraId));
+    localRenderer.srcObject = stream;
+    await _applyUploadLimit();
+    notifyListeners();
+  }
+
+  Future<void> _stopLocalVideoTracks() async {
+    final stream = _localStream;
+    if (stream == null) return;
+    for (final track in List<MediaStreamTrack>.from(stream.getVideoTracks())) {
+      await stream.removeTrack(track);
+      await track.stop();
     }
   }
 
@@ -404,6 +451,11 @@ class CallSession extends ChangeNotifier {
       'height': size.height,
       'frameRate': size.fps,
       if (deviceId != null && deviceId.isNotEmpty) 'deviceId': deviceId,
+      // Windows 和 Linux 的 flutter_webrtc 只认 optional.sourceId，不认 deviceId。
+      if (deviceId != null && deviceId.isNotEmpty)
+        'optional': [
+          {'sourceId': deviceId},
+        ],
       if (deviceId == null) 'facingMode': 'user',
     };
   }
