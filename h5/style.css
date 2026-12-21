@@ -419,7 +419,7 @@ body.in-call { overflow: hidden; background: #000; }
   bottom: calc(112px + env(safe-area-inset-bottom));
   z-index: 6;
   width: 108px;
-  aspect-ratio: 3 / 4;
+  aspect-ratio: 1;
   border-radius: 18px;
   overflow: hidden;
   background: #1a1c22;
@@ -430,12 +430,69 @@ body.in-call { overflow: hidden; background: #000; }
   user-select: none;
 }
 
+#local-wrap.shape-tall { aspect-ratio: 3 / 4; }
+
+#local-wrap.shape-wide {
+  width: 160px;
+  aspect-ratio: 4 / 3;
+}
+
 #local-wrap.dragging { cursor: grabbing; }
+
+.local-hold {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+  box-shadow: inset 0 0 0 3px var(--accent);
+}
+
+#local-wrap.holding .local-hold {
+  opacity: 1;
+  animation: pip-hold 3s linear forwards;
+}
+
+@keyframes pip-hold {
+  from { clip-path: inset(100% 0 0 0); }
+  to { clip-path: inset(0 0 0 0); }
+}
+
+.pip-shape {
+  position: fixed;
+  z-index: 8;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 112px;
+  padding: 6px;
+  border-radius: 14px;
+  background: rgba(12, 13, 16, 0.9);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.4);
+}
+
+.pip-shape button {
+  height: 36px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text);
+  font-size: 14px;
+}
+
+.pip-shape button[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
 
 #local {
   width: 100%;
   height: 100%;
   object-fit: cover;
+  object-position: center top;
   background: #1a1c22;
 }
 
@@ -550,6 +607,7 @@ body.in-call { overflow: hidden; background: #000; }
 
 @media (min-width: 800px) {
   #local-wrap { width: 200px; border-radius: 22px; }
+  #local-wrap.shape-wide { width: 280px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

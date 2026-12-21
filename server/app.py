@@ -1,10 +1,11 @@
 # -*- coding: utf-8 -*-
 """一对一视频通话。浏览器负责 WebRTC，Python 只托管页面并交换信令。
 
-运行后自动开启 HTTPS，不用另外申请证书:
+在 server 目录运行后自动开启 HTTPS，不用另外申请证书:
     py -m pip install -r requirements.txt
     py app.py --name 公网IP
 
+网页文件优先读取同目录的 static/，没有时读取仓库里的 ../h5。
 手机先打开提示页 http://IP:7880 ，再进入 https://IP:7879 。
 """
 
@@ -32,8 +33,17 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 ROOT = Path(__file__).resolve().parent
-STATIC = ROOT / "static"
 CERT_DIR = ROOT / "certs"
+
+
+def find_static() -> Path:
+    for candidate in (ROOT / "static", ROOT / "h5", ROOT.parent / "h5"):
+        if (candidate / "index.html").is_file():
+            return candidate
+    raise SystemExit("找不到网页文件。仓库里应有 h5 目录，服务器上应有 static 目录。")
+
+
+STATIC = find_static()
 ROOM_RE = re.compile(r"[a-z0-9]{3,12}")
 MAX_MESSAGE = 200_000
 

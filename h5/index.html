@@ -9,7 +9,7 @@
   <meta name="format-detection" content="telephone=no" />
   <title>视频通话</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23101114'/%3E%3Crect x='10' y='18' width='28' height='30' rx='6' fill='%23e8ff47'/%3E%3Crect x='26' y='14' width='28' height='30' rx='6' fill='none' stroke='%23f4f1ea' stroke-width='3'/%3E%3C/svg%3E" />
-  <link rel="stylesheet" href="/static/style.css?v=9" />
+  <link rel="stylesheet" href="/static/style.css?v=11" />
 </head>
 <body>
   <main id="lobby" class="screen">
@@ -61,7 +61,7 @@
       </form>
 
       <p id="share-preview" class="fine">把链接发给对方，打开就是同一个房间。私钥另发，不要写进链接。</p>
-      <p class="fine dim">私钥只留在两边的浏览器里。直连失败、一直停在「正在接通」时，勾选中心服。画面仍然加密，服务器只帮忙转运。两边有一边勾选就会走服务器。每个房间最多两个人。</p>
+      <p class="fine dim">私钥只留在这台设备上。网页、电脑版和安卓版可以互通。直连失败、一直停在「正在接通」时，勾选中心服。画面仍然加密，服务器只帮忙转运。两边有一边勾选就会走服务器。每个房间最多两个人。</p>
     </section>
   </main>
 
@@ -126,6 +126,7 @@
 
     <div id="local-wrap">
       <video id="local" autoplay playsinline webkit-playsinline muted></video>
+      <div class="local-hold" aria-hidden="true"></div>
       <button id="flip" type="button" aria-label="切换摄像头">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
           <path d="M20 8v5h-5" stroke-linecap="round" stroke-linejoin="round"></path>
@@ -134,6 +135,12 @@
           <path d="M17.5 14.5A6 6 0 0 1 6 16" stroke-linecap="round"></path>
         </svg>
       </button>
+    </div>
+
+    <div id="pip-shape" class="pip-shape hidden" role="menu" aria-label="小窗形状">
+      <button type="button" data-shape="square" aria-pressed="true">正方形</button>
+      <button type="button" data-shape="tall" aria-pressed="false">竖长</button>
+      <button type="button" data-shape="wide" aria-pressed="false">横长</button>
     </div>
 
     <footer class="controls">
@@ -164,6 +171,6 @@
   </main>
 
   <div id="toast" role="status" aria-live="polite"></div>
-  <script src="/static/app.js?v=9"></script>
+  <script src="/static/app.js?v=12"></script>
 </body>
 </html>

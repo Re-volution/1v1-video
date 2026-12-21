@@ -238,7 +238,7 @@ function attachE2EE(current) {
   if (!supportsE2EE() || !rawKey) {
     throw Object.assign(new Error("no-e2ee"), { code: "no-e2ee" });
   }
-  if (!e2eeWorker) e2eeWorker = new Worker("/static/e2ee-worker.js?v=6");
+  if (!e2eeWorker) e2eeWorker = new Worker("/static/e2ee-worker.js?v=7");
   for (const transceiver of current.getTransceivers()) {
     if (!transceiver.sender.transform) {
       const encryptKey = rawKey.slice();
@@ -969,6 +969,7 @@ function exitToLobby() {
   soundPrompt.classList.add("hidden");
   retryBtn.classList.add("hidden");
   callScreen.classList.remove("clean");
+  resetPipShape();
   callScreen.classList.add("hidden");
   lobby.classList.remove("hidden");
   document.body.classList.remove("in-call");
@@ -1058,7 +1059,10 @@ joinForm.addEventListener("submit", async (event) => {
   lobby.classList.add("hidden");
   callScreen.classList.remove("hidden");
   document.body.classList.add("in-call");
-  requestAnimationFrame(restorePip);
+  requestAnimationFrame(() => {
+    resetPipShape();
+    restorePip();
+  });
   showWaiting("正在打开摄像头", "请允许浏览器使用摄像头和麦克风");
   const mediaPromise = startMedia();
   try {
@@ -1111,6 +1115,10 @@ secretInput.addEventListener("input", () => {
 });
 
 callScreen.addEventListener("click", (event) => {
+  if (!pipShape.classList.contains("hidden")) {
+    if (!event.target.closest("#pip-shape")) hidePipShapes();
+    return;
+  }
   if (!waiting.classList.contains("hidden")) return;
   if (event.target.closest("button, a, select, label, input, textarea, #local-wrap")) return;
   callScreen.classList.toggle("clean");
@@ -1164,6 +1172,73 @@ function rememberPip() {
 }
 
 let pipDrag = null;
+let pipHoldTimer = 0;
+const pipShape = document.querySelector("#pip-shape");
+
+function currentPipShape() {
+  if (localWrap.classList.contains("shape-tall")) return "tall";
+  if (localWrap.classList.contains("shape-wide")) return "wide";
+  return "square";
+}
+
+function hidePipShapes() {
+  pipShape.classList.add("hidden");
+}
+
+function resetPipShape() {
+  window.clearTimeout(pipHoldTimer);
+  pipHoldTimer = 0;
+  localWrap.classList.remove("holding", "shape-tall", "shape-wide");
+  hidePipShapes();
+  pipShape.querySelectorAll("button").forEach((button) => {
+    button.setAttribute("aria-pressed", String(button.dataset.shape === "square"));
+  });
+}
+
+function applyPipShape(shape) {
+  localWrap.classList.remove("shape-tall", "shape-wide");
+  if (shape === "tall") localWrap.classList.add("shape-tall");
+  if (shape === "wide") localWrap.classList.add("shape-wide");
+  pipShape.querySelectorAll("button").forEach((button) => {
+    button.setAttribute("aria-pressed", String(button.dataset.shape === currentPipShape()));
+  });
+  hidePipShapes();
+  if (localWrap.style.left) {
+    requestAnimationFrame(() => {
+      const bounds = callScreen.getBoundingClientRect();
+      const box = localWrap.getBoundingClientRect();
+      placePip(box.left - bounds.left, box.top - bounds.top);
+    });
+  }
+}
+
+function showPipShapes() {
+  pipShape.classList.remove("hidden");
+  const box = localWrap.getBoundingClientRect();
+  const menu = pipShape.getBoundingClientRect();
+  let top = box.top - menu.height - 8;
+  if (top < 8) top = box.bottom + 8;
+  let left = box.left;
+  if (left + menu.width > window.innerWidth - 8) left = window.innerWidth - menu.width - 8;
+  pipShape.style.left = `${Math.max(8, left)}px`;
+  pipShape.style.top = `${Math.max(8, top)}px`;
+}
+
+function cancelPipHold() {
+  window.clearTimeout(pipHoldTimer);
+  pipHoldTimer = 0;
+  localWrap.classList.remove("holding");
+}
+
+function startPipHold() {
+  cancelPipHold();
+  localWrap.classList.add("holding");
+  pipHoldTimer = window.setTimeout(() => {
+    pipHoldTimer = 0;
+    localWrap.classList.remove("holding");
+    showPipShapes();
+  }, 3000);
+}
 
 localWrap.addEventListener("pointerdown", (event) => {
   if (event.button !== 0 && event.pointerType === "mouse") return;
@@ -1182,6 +1257,7 @@ localWrap.addEventListener("pointerdown", (event) => {
   } catch (err) {
     /* 个别浏览器在捕获前就松开时会拒绝 */
   }
+  startPipHold();
 });
 
 localWrap.addEventListener("pointermove", (event) => {
@@ -1189,6 +1265,7 @@ localWrap.addEventListener("pointermove", (event) => {
   if (Math.hypot(event.clientX - pipDrag.startX, event.clientY - pipDrag.startY) > 4) {
     pipDrag.moved = true;
     localWrap.classList.add("dragging");
+    cancelPipHold();
   }
   if (!pipDrag.moved) return;
   const bounds = callScreen.getBoundingClientRect();
@@ -1200,6 +1277,7 @@ function finishPipDrag(event) {
   const moved = pipDrag.moved;
   pipDrag = null;
   localWrap.classList.remove("dragging");
+  cancelPipHold();
   if (!moved) return;
   rememberPip();
   event.preventDefault();
@@ -1211,6 +1289,14 @@ localWrap.addEventListener("pointercancel", finishPipDrag);
 localWrap.addEventListener("click", (event) => {
   if (event.target.closest("button")) return;
   event.stopPropagation();
+});
+localWrap.addEventListener("contextmenu", (event) => event.preventDefault());
+
+pipShape.addEventListener("click", (event) => {
+  const button = event.target.closest("button");
+  event.stopPropagation();
+  if (!button) return;
+  applyPipShape(button.dataset.shape || "square");
 });
 
 window.addEventListener("resize", () => {
