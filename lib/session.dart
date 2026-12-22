@@ -11,6 +11,8 @@ import 'package:web_socket_channel/web_socket_channel.dart';
 
 import 'e2ee.dart';
 import 'server_url.dart';
+import 'windows_audio.dart';
+import 'windows_camera.dart';
 
 class Resolution {
   const Resolution(this.key, this.label, this.width, this.height, this.bitrate, this.fps);
@@ -79,6 +81,7 @@ class CallSession extends ChangeNotifier {
   StreamSubscription<dynamic>? _socketSub;
   RTCPeerConnection? _pc;
   MediaStream? _localStream;
+  MediaStream? _remoteStream;
   final List<RTCIceCandidate> _pendingIce = [];
   final List<Map<String, dynamic>> _inbox = [];
   bool _pumping = false;
@@ -244,7 +247,7 @@ class CallSession extends ChangeNotifier {
   Future<MediaStreamTrack> _openVideoTrack(String deviceId) async {
     final opened = await navigator.mediaDevices.getUserMedia({
       'audio': false,
-      'video': _videoConstraints(deviceId),
+      'video': await _videoConstraints(deviceId),
     });
     final tracks = opened.getVideoTracks();
     if (tracks.isEmpty) {
@@ -306,11 +309,7 @@ class CallSession extends ChangeNotifier {
     if (deviceId.isEmpty || deviceId == micId || _localStream == null) return;
     try {
       final opened = await navigator.mediaDevices.getUserMedia({
-        'audio': {
-          'echoCancellation': true,
-          'noiseSuppression': true,
-          'deviceId': deviceId,
-        },
+        'audio': _audioConstraints(deviceId),
         'video': false,
       });
       final next = opened.getAudioTracks().first;
@@ -329,6 +328,7 @@ class CallSession extends ChangeNotifier {
         await _attachSendCryptors();
       }
       micId = deviceId;
+      await _applyWindowsAudioDevices();
       _toast('已改用「${_labelOf(mics, deviceId)}」');
       notifyListeners();
     } catch (_) {
@@ -371,13 +371,11 @@ class CallSession extends ChangeNotifier {
     Object? lastError;
     var defaultCameraFailed = false;
 
+    final preferredMic = await _preferredMicId();
     try {
       final both = await navigator.mediaDevices.getUserMedia({
-        'audio': {
-          'echoCancellation': true,
-          'noiseSuppression': true,
-        },
-        'video': _videoConstraints(null),
+        'audio': _audioConstraints(preferredMic),
+        'video': await _videoConstraints(null),
       });
       audioStream = both;
       if (both.getVideoTracks().isEmpty) {
@@ -389,13 +387,9 @@ class CallSession extends ChangeNotifier {
     }
 
     if (audioStream == null || audioStream.getAudioTracks().isEmpty) {
-      try {
-        audioStream = await navigator.mediaDevices.getUserMedia({
-          'audio': {'echoCancellation': true, 'noiseSuppression': true},
-          'video': false,
-        });
-      } catch (err) {
-        lastError = err;
+      audioStream = await _openAudio(preferredMic);
+      if (audioStream == null) {
+        lastError ??= StateError('audio');
       }
     }
 
@@ -407,7 +401,7 @@ class CallSession extends ChangeNotifier {
         try {
           videoStream = await navigator.mediaDevices.getUserMedia({
             'audio': false,
-            'video': _videoConstraints(device.deviceId),
+            'video': await _videoConstraints(device.deviceId, label: device.label),
           });
           break;
         } catch (err) {
@@ -436,6 +430,7 @@ class CallSession extends ChangeNotifier {
     final audio = stream.getAudioTracks();
     micId = audio.isEmpty ? '' : (audio.first.getSettings()['deviceId']?.toString() ?? '');
     mirrorLocal = video.isEmpty ? false : _looksFront(video.first.label ?? '');
+    await _applyWindowsAudioDevices();
     await _refreshDevices();
     if (video.isEmpty) {
       _toast(defaultCameraFailed ? '摄像头打不开，已改为语音通话' : '没有摄像头，已改为语音通话');
@@ -444,12 +439,82 @@ class CallSession extends ChangeNotifier {
     }
   }
 
-  Map<String, dynamic> _videoConstraints(String? deviceId) {
-    final size = resolutionOf(resolutionKey);
+  Future<String> _preferredMicId() async {
+    if (micId.isNotEmpty) return micId;
+    return WindowsAudio.defaultInput();
+  }
+
+  Future<MediaStream?> _openAudio(String preferredMic) async {
+    final fallback = await WindowsAudio.defaultInput();
+    final attempts = <String>[
+      if (preferredMic.isNotEmpty) preferredMic,
+      if (fallback.isNotEmpty) fallback,
+      '',
+    ];
+    final seen = <String>{};
+    for (final id in attempts) {
+      if (!seen.add(id)) continue;
+      try {
+        final opened = await navigator.mediaDevices.getUserMedia({
+          'audio': _audioConstraints(id),
+          'video': false,
+        });
+        if (opened.getAudioTracks().isNotEmpty) return opened;
+        for (final track in opened.getTracks()) {
+          await track.stop();
+        }
+      } catch (_) {}
+    }
+    return null;
+  }
+
+  Map<String, dynamic> _audioConstraints(String deviceId) {
     return {
-      'width': size.width,
-      'height': size.height,
-      'frameRate': size.fps,
+      'echoCancellation': true,
+      'noiseSuppression': true,
+      if (deviceId.isNotEmpty) 'deviceId': deviceId,
+      // Windows 录音设备只认 optional.sourceId；deviceId 在音频约束里会被当成播放设备。
+      if (deviceId.isNotEmpty)
+        'optional': [
+          {'sourceId': deviceId},
+        ],
+    };
+  }
+
+  Future<void> _applyWindowsAudioDevices() async {
+    if (kIsWeb || !Platform.isWindows) return;
+    final input = micId.isNotEmpty ? micId : await WindowsAudio.defaultInput();
+    if (input.isNotEmpty) {
+      try {
+        await Helper.selectAudioInput(input);
+      } catch (_) {}
+    }
+    final output = await WindowsAudio.defaultOutput();
+    if (output.isEmpty) return;
+    try {
+      await Helper.selectAudioOutput(output);
+    } catch (_) {}
+  }
+
+  Future<Map<String, dynamic>> _videoConstraints(String? deviceId, {String? label}) async {
+    final size = resolutionOf(resolutionKey);
+    var width = size.width;
+    var height = size.height;
+    var fps = size.fps;
+    final cameraLabel = label ?? (deviceId == null ? '' : _labelOf(cameras, deviceId));
+    if (!kIsWeb && Platform.isWindows && deviceId != null && deviceId.isNotEmpty) {
+      final format = await WindowsCamera.captureFormat(deviceId: deviceId, label: cameraLabel);
+      if (format != null) {
+        // OBS 这类虚拟摄像头只按自己当前的画布出图。按 720p 去开会得到黑帧。
+        width = format.width;
+        height = format.height;
+        fps = format.fps;
+      }
+    }
+    return {
+      'width': width,
+      'height': height,
+      'frameRate': fps,
       if (deviceId != null && deviceId.isNotEmpty) 'deviceId': deviceId,
       // Windows 和 Linux 的 flutter_webrtc 只认 optional.sourceId，不认 deviceId。
       if (deviceId != null && deviceId.isNotEmpty)
@@ -744,9 +809,8 @@ class CallSession extends ChangeNotifier {
     pc.onTrack = (event) async {
       if (_pc != pc) return;
       await _attachReceiveCryptor(event);
-      if (event.streams.isNotEmpty) {
-        remoteRenderer.srcObject = event.streams.first;
-      }
+      await _attachRemoteTrack(event);
+      await _applyWindowsAudioDevices();
       _showLive();
     };
     pc.onIceConnectionState = (state) {
@@ -862,8 +926,20 @@ class CallSession extends ChangeNotifier {
     }
   }
 
+  Future<void> _attachRemoteTrack(RTCTrackEvent event) async {
+    if (event.streams.isNotEmpty) {
+      _remoteStream = event.streams.first;
+    } else {
+      _remoteStream ??= await createLocalMediaStream('remote');
+      final already = _remoteStream!.getTracks().any((track) => track.id == event.track.id);
+      if (!already) await _remoteStream!.addTrack(event.track);
+    }
+    remoteRenderer.srcObject = _remoteStream;
+  }
+
   Future<void> _closePc() async {
     _pendingIce.clear();
+    _remoteStream = null;
     if (renderersReady) remoteRenderer.srcObject = null;
     final pc = _pc;
     _pc = null;
